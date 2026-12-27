@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BreathGate — breathing-rate accessibility game</title>
+<style>body{font-family:system-ui;background:#0e1a16;color:#eef;margin:0;padding:24px}.card{max-width:680px;margin:auto;background:#16261f;border-radius:16px;padding:22px}button{background:#2e9e6b;color:#fff;border:0;padding:12px 18px;border-radius:10px;cursor:pointer;margin:4px}.bar{height:18px;background:#243b31;border-radius:9px;overflow:hidden}.fill{height:100%;width:0;background:#57d99a;transition:width .5s}.muted{color:#9bb}</style></head>
+<body><div class="card"><h1>BreathGate</h1>
+<p>Your breathing rate opens the gate. Calm breathing (≤14 breaths/min) moves
+the hero forward; fast breathing holds progress — an accessibility-first game
+input powered by the Presage SmartSpectra SDK (live camera pulse/breathing).</p>
+<div id="consent"><p><b>Consent first:</b> the live mode uses your camera to estimate
+breathing rate on-device via SmartSpectra. Nothing is recorded or uploaded by this page.</p>
+<button id="live">Use live camera (SmartSpectra)</button>
+<button id="replay">Try replay sandbox (labelled demo signal)</button></div>
+<p id="mode" class="muted"></p><p id="reading">No signal yet.</p>
+<div class="bar"><div class="fill" id="fill"></div></div><p id="gate"></p><canvas id="wave" width="640" height="90" style="width:100%;background:#0e1a16;border-radius:10px"></canvas><p class="muted">Session log (replayable proof)</p><pre id="log" style="white-space:pre-wrap;font-size:12px;max-height:140px;overflow:auto"></pre></div>
+<script src="breath.js"></script><script src="smartspectra-adapter.js"></script><script>
+let progress=0, timer=null; const logEl=document.getElementById("log"); const wave=[];
+function drawWave(){const c=document.getElementById("wave"),x=c.getContext("2d");x.clearRect(0,0,640,90);x.strokeStyle="#57d99a";x.lineWidth=2;x.beginPath();wave.slice(-80).forEach((v,i)=>{const px=i*8,py=45-v*2.2;i?x.lineTo(px,py):x.moveTo(px,py)});x.stroke();x.strokeStyle="#e0b341";x.beginPath();x.moveTo(0,45-14*2.2);x.lineTo(640,45-14*2.2);x.stroke();}
+function tick(bpm,label){
+  const g=gateState(bpm,14);
+  document.getElementById("reading").textContent=label+": "+(bpm?bpm.toFixed(1)+" breaths/min":"no signal");
+  if(g.open) progress=Math.min(100,progress+4);
+  document.getElementById("fill").style.width=progress+"%";
+  if(bpm){wave.push(bpm);drawWave();logEl.textContent+=new Date().toLocaleTimeString()+" "+label+" "+bpm.toFixed(1)+" bpm gate="+(g.open?"OPEN":"HELD ("+g.reason+") progress="+progress+"%\n";logEl.scrollTop=1e9;}
+  document.getElementById("gate").textContent=g.open?"Gate open — hero moves.":(g.reason==="too-fast"?"Gate held — slow your breathing.":"Gate held — waiting for a clean signal.");
+}
+document.getElementById("replay").addEventListener("click",()=>{
+  document.getElementById("mode").textContent="REPLAY SANDBOX — simulated signal for development only, not a live measurement.";
+  clearInterval(timer); let t=0;
+  timer=setInterval(()=>{ t+=2; const bpm=t<20?20:11; // settles into calm zone
+    tick(breathingRateBpm(replaySignal(30,bpm,30),30),"Replay signal"); },900);
+});
+document.getElementById("live").addEventListener("click",async()=>{
+  const mode=document.getElementById("mode");
+  mode.textContent="Connecting to local SmartSpectra bridge (server.mjs owns SDK + key)…";
+  await window.BreathGateSmartSpectra.start({onRate:(bpm)=>tick(bpm,"Live camera (SmartSpectra)"),onHint:(h)=>{if(h)mode.textContent=h;},onError:(m)=>{mode.textContent=m;tick(null,"Live camera");}});
+});
+</script></body></html>

@@ -1,0 +1,17 @@
+{
+  "dependencies": {
+    "@smartspectra/node-sdk": "^3.5.0"
+  },
+  "description": "BreathGate \u2014 camera-based breathing-rate gate built with Presage SmartSpectra SDK. Honest signal quality, no fabricated vitals.",
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "name": "breathgate-presage",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node test_breath.js && node --check server.mjs"
+  },
+  "version": "1.0.0"
+}
