@@ -49,3 +49,25 @@ only the labelled replay sandbox runs. Redeem code PRESAGEDEV26 at
 physiology.presagetech.com (first 250 redemptions, by 4 Jan 2027).
 Still pending before any live claim: redeem key, record live camera demo,
 publish the DEV submission post with #presagechallenge before 28 Dec 14:59 WIB.
+
+## Input modes (28 Dec 2026 — three honest paths, no fabrication)
+There is no SmartSpectra browser SDK; the official `@smartspectra/node-sdk`
+runs server-side and the key never reaches the browser. `server.mjs` supports:
+1. **Browser/phone camera (live):** `SMARTSPECTRA_INPUT=custom npm start` —
+   the page asks consent, opens `getUserMedia`, and POSTs RGBA frames to
+   `/frame`; the bridge feeds the SDK via `useCustomInput()` + `sendFrame()`.
+   Phone camera needs the page served over HTTPS (or localhost on desktop).
+2. **Prerecorded consented clip (real SDK, not live):**
+   `SMARTSPECTRA_API_KEY=<key> node replay-file.mjs <video.mp4>` — the real
+   SDK measures breathing rate from real frames via `useFile()`. Label any
+   demo of this "prerecorded clip", never "live".
+3. **Host webcam:** default `sdk.useCamera(...)`.
+Without a key every path reports the missing key and produces no reading;
+the labelled replay sandbox (simulated signal) is the only no-key mode.
+
+## Camera consent & data handling
+Camera starts only after the consent click. Frames are processed by the
+SmartSpectra SDK for breathing-rate estimation; this app records, stores,
+and uploads nothing. SDK telemetry is disabled (`enableTelemetry: false`);
+the SDK contacts Presage to authenticate the API key. No diagnosis,
+treatment, or medical claims; no covert monitoring.

@@ -7,10 +7,10 @@
 the hero forward; fast breathing holds progress — an accessibility-first game
 input powered by the Presage SmartSpectra SDK (live camera pulse/breathing).</p>
 <div id="consent"><p><b>Consent first:</b> the live mode uses your camera to estimate
-breathing rate on-device via SmartSpectra. Nothing is recorded or uploaded by this page.</p>
+breathing rate on-device via SmartSpectra. Frames are sent over HTTPS to the BreathGate bridge server, which feeds them to SmartSpectra in memory; frames are not stored.</p>
 <button id="live">Use live camera (SmartSpectra)</button>
 <button id="replay">Try replay sandbox (labelled demo signal)</button></div>
-<p id="mode" class="muted"></p><p id="reading">No signal yet.</p>
+<video id="cam" autoplay playsinline muted style="width:100%;max-width:320px;border-radius:10px;display:none"></video><p id="mode" class="muted"></p><p id="reading">No signal yet.</p>
 <div class="bar"><div class="fill" id="fill"></div></div><p id="gate"></p><canvas id="wave" width="640" height="90" style="width:100%;background:#0e1a16;border-radius:10px"></canvas><p class="muted">Session log (replayable proof)</p><pre id="log" style="white-space:pre-wrap;font-size:12px;max-height:140px;overflow:auto"></pre></div>
 <script src="breath.js"></script><script src="smartspectra-adapter.js"></script><script>
 let progress=0, timer=null; const logEl=document.getElementById("log"); const wave=[];
@@ -31,7 +31,27 @@ document.getElementById("replay").addEventListener("click",()=>{
 });
 document.getElementById("live").addEventListener("click",async()=>{
   const mode=document.getElementById("mode");
-  mode.textContent="Connecting to local SmartSpectra bridge (server.mjs owns SDK + key)…";
-  await window.BreathGateSmartSpectra.start({onRate:(bpm)=>tick(bpm,"Live camera (SmartSpectra)"),onHint:(h)=>{if(h)mode.textContent=h;},onError:(m)=>{mode.textContent=m;tick(null,"Live camera");}});
+  // Consent was given by this click. Browser camera (works on a phone when
+  // served over HTTPS/localhost): frames go to the local bridge, which feeds
+  // the official SDK via useCustomInput()+sendFrame(). Key never in browser.
+  mode.textContent="Requesting camera permission…";
+  let stream;
+  try{ stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:640,height:480},audio:false}); }
+  catch(e){ mode.textContent="Camera permission denied/unavailable: "+e.message+" — gate held, no live claim."; tick(null,"Live camera"); return; }
+  const video=document.getElementById("cam"); video.srcObject=stream; video.style.display="block";
+  const canvas=document.createElement("canvas"); canvas.width=480; canvas.height=360;
+  const ctx=canvas.getContext("2d",{willReadFrequently:true});
+  mode.textContent="Live camera streaming to SmartSpectra bridge…";
+  await window.BreathGateSmartSpectra.start({onRate:(bpm)=>tick(bpm,"Live camera (SmartSpectra)"),onHint:(h)=>{if(h)mode.textContent=h;},onError:(m)=>{mode.textContent=m;}});
+  const send=async()=>{
+    if(video.readyState>=2){ ctx.drawImage(video,0,0,480,360);
+      const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.65));
+      try{ const r=await fetch("/frame",{method:"POST",headers:{"content-type":"image/jpeg","x-width":"480","x-height":"360","x-timestamp-us":String(Math.round(performance.now()*1000))},body:blob});
+        if(!r.ok){ const j=await r.json().catch(()=>({})); mode.textContent="Bridge: "+(j.error||r.status)+" — no live reading claimed."; }
+      }catch(e){ mode.textContent="Bridge unreachable: "+e.message; }
+    }
+    setTimeout(send,100);
+  };
+  send();
 });
 </script></body></html>

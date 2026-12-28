@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: breathgate-presage
+    runtime: docker
+    plan: free
+    envVars:
+      - key: SMARTSPECTRA_INPUT
+        value: custom
+      - key: SMARTSPECTRA_API_KEY
+        sync: false

@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL(".", import.meta.url));
 const port = Number(process.env.PORT || 4173);
 const apiKey = process.env.SMARTSPECTRA_API_KEY || "";
 const clients = new Set();
-let sdk = null, sdkError = apiKey ? null : "SMARTSPECTRA_API_KEY not set — live SmartSpectra reading unavailable. Replay sandbox is labelled and available.";
+let sdk = null, PixelFormat = null, customInputReady = false, sdkError = apiKey ? null : "SMARTSPECTRA_API_KEY not set — live SmartSpectra reading unavailable. Replay sandbox is labelled and available.";
 
 function broadcast(event, data) {
   const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -27,8 +27,9 @@ export function extractBreathingRate(decoded) {
 async function startSdk() {
   if (!apiKey) return;
   try {
-    const { SmartSpectraSDK, CameraSelection, breathingMetrics, decodeMetrics } =
+    const { SmartSpectraSDK, CameraSelection, breathingMetrics, decodeMetrics, PixelFormat: PF } =
       await import("@smartspectra/node-sdk");
+    PixelFormat = PF;
     sdk = new SmartSpectraSDK({
       apiKey,
       requestedMetrics: [...breathingMetrics],
@@ -42,7 +43,14 @@ async function startSdk() {
     });
     sdk.on("validationStatus", (code, _ts, hint) => broadcast("hint", { code, hint: String(hint || "") }));
     sdk.on("error", (code, message) => broadcast("error", { message: `SmartSpectra error ${code}: ${message}` }));
-    sdk.useCamera(CameraSelection.default);
+    // Input modes: SMARTSPECTRA_INPUT=camera (host webcam, default) |
+    // custom (browser getUserMedia frames POSTed to /frame — phone camera
+    // works when this page is served over HTTPS or localhost) |
+    // file (SMARTSPECTRA_VIDEO=<path>, prerecorded consented clip via useFile).
+    const input = process.env.SMARTSPECTRA_INPUT || "camera";
+    if (input === "custom") { sdk.useCustomInput(); customInputReady = true; }
+    else if (input === "file" && process.env.SMARTSPECTRA_VIDEO) sdk.useFile(process.env.SMARTSPECTRA_VIDEO);
+    else sdk.useCamera(CameraSelection.default);
     sdk.start();
   } catch (e) {
     sdkError = `SmartSpectra SDK failed to start: ${e.message}. Install with: npm install @smartspectra/node-sdk`;
@@ -55,6 +63,41 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
     return res.end(JSON.stringify({ ok: true, liveSdkConfigured: Boolean(apiKey), sdkStarted: Boolean(sdk), sdkError }));
+  }
+  if (url.pathname === "/frame" && req.method === "POST") {
+    // Browser-camera frame ingest: raw RGBA body, x-width/x-height/x-timestamp-us headers.
+    if (!sdk || !customInputReady) {
+      res.writeHead(503, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: sdkError || "custom input not enabled (set SMARTSPECTRA_INPUT=custom and SMARTSPECTRA_API_KEY)" }));
+    }
+    const w = Number(req.headers["x-width"]), h = Number(req.headers["x-height"]);
+    const ts = Number(req.headers["x-timestamp-us"] || Date.now() * 1000);
+    if (!Number.isInteger(w) || !Number.isInteger(h) || w < 16 || h < 16 || w > 1920 || h > 1920) {
+      res.writeHead(400, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: "bad frame dimensions" }));
+    }
+    const chunks = []; let size = 0;
+    req.on("data", (c) => { size += c.length; if (size <= 2_000_000) chunks.push(c); });
+    req.on("end", async () => {
+      let rgba = Buffer.concat(chunks);
+      if ((req.headers["content-type"]||"").includes("image/jpeg")) {
+        try { const jpeg = (await import("jpeg-js")).default; const d = jpeg.decode(rgba, {useTArray:true}); rgba = Buffer.from(d.data); }
+        catch(e){ res.writeHead(400,{"content-type":"application/json"}); return res.end(JSON.stringify({ok:false,error:"jpeg decode failed: "+e.message})); }
+      }
+      if (rgba.length !== w * h * 4) {
+        res.writeHead(400, { "content-type": "application/json" });
+        return res.end(JSON.stringify({ ok: false, error: `expected ${w * h * 4} RGBA bytes, got ${rgba.length}` }));
+      }
+      try {
+        sdk.sendFrame(rgba, w, h, w * 4, PixelFormat.kRGBA, ts);
+        res.writeHead(202, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      } catch (e) {
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: `sendFrame failed: ${e.message}` }));
+      }
+    });
+    return;
   }
   if (url.pathname === "/events") {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
@@ -73,8 +116,8 @@ const server = http.createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end("not found"); }
 });
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  server.listen(port, "127.0.0.1", async () => {
-    console.log(`BreathGate http://127.0.0.1:${port} liveSdkConfigured=${Boolean(apiKey)}`);
+  server.listen(port, process.env.HOST || "0.0.0.0", async () => {
+    console.log(`BreathGate http://0.0.0.0:${port} liveSdkConfigured=${Boolean(apiKey)}`);
     await startSdk();
   });
 }
